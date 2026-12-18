@@ -1,0 +1,355 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Registra tus nóminas y pagas extra, compara el bruto y el neto por año y revisa la evolución de tu salario.">
+  <title>Historial salarial</title>
+  <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="assets/css/styles.css">
+  <script defer src="assets/js/salary.js"></script>
+  <script defer src="assets/js/comparison-chart.js"></script>
+  <script defer src="assets/js/app.js"></script>
+</head>
+<body>
+  <svg class="icon-definitions" width="0" height="0" aria-hidden="true">
+    <symbol id="icon-guide" viewBox="0 0 24 24">
+      <path d="M12 6v14m0-14C9 4 6 4 3 5v14c3-1 6-1 9 1 3-2 6-2 9-1V5c-3-1-6-1-9 1Z"/>
+    </symbol>
+    <symbol id="icon-catalog" viewBox="0 0 24 24">
+      <path d="M12 6C9 4.5 6 4.5 3 6v13c3-1.5 6-1.5 9 0 3-1.5 6-1.5 9 0V6c-3-1.5-6-1.5-9 0Zm0 0v13"/>
+      <path d="M6 9h3m-3 3h3m6-3h3m-3 3h3"/>
+    </symbol>
+    <symbol id="icon-profile" viewBox="0 0 24 24">
+      <rect x="4" y="3" width="16" height="18" rx="2"/>
+      <circle cx="12" cy="9" r="2.25"/>
+      <path d="M8 17a4 4 0 0 1 8 0"/>
+    </symbol>
+    <symbol id="icon-calendar" viewBox="0 0 24 24">
+      <rect x="3" y="5" width="18" height="16" rx="2"/>
+      <path d="M8 3v4m8-4v4M3 10h18"/>
+    </symbol>
+    <symbol id="icon-company" viewBox="0 0 24 24">
+      <path d="M3 21h18M6 21V4h12v17m-8 0v-4h4v4M9 8h1m4 0h1m-6 4h1m4 0h1"/>
+    </symbol>
+    <symbol id="icon-target" viewBox="0 0 24 24">
+      <circle cx="12" cy="12" r="9"/>
+      <circle cx="12" cy="12" r="5"/>
+      <circle cx="12" cy="12" r="1"/>
+    </symbol>
+    <symbol id="icon-plus" viewBox="0 0 24 24">
+      <path d="M12 5v14M5 12h14"/>
+    </symbol>
+    <symbol id="icon-trash" viewBox="0 0 24 24">
+      <path d="M4 6h16M9 6V3h6v3m3 0-1 15H7L6 6m4 4v7m4-7v7"/>
+    </symbol>
+    <symbol id="icon-broom" viewBox="0 0 24 24">
+      <path d="m12 11 7-7m-9 7 4 4-4 5H4l2-6 4-3Zm-2 5-2 4m5-4-2 4"/>
+    </symbol>
+    <symbol id="icon-wallet" viewBox="0 0 24 24">
+      <rect x="3" y="6" width="18" height="14" rx="2"/>
+      <path d="m5 6 12-3v3m4 5h-5a2 2 0 0 0 0 4h5"/>
+    </symbol>
+    <symbol id="icon-receipt" viewBox="0 0 24 24">
+      <path d="M6 3h12v18l-3-2-3 2-3-2-3 2V3Zm3 5h6m-6 4h6m-6 4h3"/>
+    </symbol>
+    <symbol id="icon-sheets" viewBox="0 0 24 24">
+      <rect x="3" y="3" width="18" height="18" rx="2"/>
+      <path d="M3 9h18M3 15h18M10 9v12"/>
+    </symbol>
+    <symbol id="icon-chart" viewBox="0 0 24 24">
+      <path d="M4 4v16h16M8 15l4-4 3 2 5-6"/>
+    </symbol>
+    <symbol id="icon-example" viewBox="0 0 24 24">
+      <rect x="3" y="5" width="18" height="14" rx="2"/>
+      <path d="m10 9 5 3-5 3V9Z"/>
+    </symbol>
+    <symbol id="icon-info" viewBox="0 0 24 24">
+      <circle cx="12" cy="12" r="9"/>
+      <path d="M12 11v5m0-8h.01"/>
+    </symbol>
+    <symbol id="icon-download" viewBox="0 0 24 24">
+      <path d="M12 3v12m-4-4 4 4 4-4M4 16v4h16v-4"/>
+    </symbol>
+    <symbol id="catalog-upload" viewBox="0 0 24 24">
+      <path d="M12 16V4m-5 5 5-5 5 5M4 16v4h16v-4"/>
+    </symbol>
+    <symbol id="icon-arrow-up" viewBox="0 0 24 24">
+      <path d="M12 19V5m-6 6 6-6 6 6"/>
+    </symbol>
+    <symbol id="icon-close" viewBox="0 0 24 24">
+      <path d="m6 6 12 12M18 6 6 18"/>
+    </symbol>
+  </svg>
+  <main>
+    <header class="page-header">
+      <div class="page-header-title">
+        <h1 id="page-title" tabindex="-1"><span aria-hidden="true">📊</span> Historial salarial</h1>
+        <div class="page-header-actions">
+          <button type="button" class="secondary" id="toggle-demo" title="Ver demo" aria-pressed="false"><svg class="ui-icon" aria-hidden="true"><use href="#icon-example"></use></svg> Ver demo</button>
+          <button type="button" class="secondary" id="open-data" aria-haspopup="dialog"><svg class="ui-icon" aria-hidden="true"><use href="#icon-profile"></use></svg> Mis datos</button>
+        </div>
+      </div>
+      <div class="page-description">
+        <p>Registra el <strong>bruto y el neto de tus nóminas y pagas extra</strong> e indica la empresa y el concepto de cada importe.</p>
+        <p>Compara <strong>cómo ha evolucionado tu salario</strong> y consulta la diferencia entre el bruto registrado y la previsión de cada año.</p>
+      </div>
+    </header>
+
+    <p id="status" role="status" class="notice" hidden></p>
+
+    <div class="layout">
+      <section class="card evolution-card" aria-labelledby="evolution-heading">
+        <div class="card-header evolution-header">
+          <h2 id="evolution-heading"><svg class="ui-icon" aria-hidden="true"><use href="#icon-chart"></use></svg> Evolución anual</h2>
+          <div class="year-custom" id="year-custom">
+            <button type="button" class="year-custom-trigger" id="add-year" title="Añadir otro año" aria-label="Añadir otro año" aria-haspopup="dialog" aria-expanded="false" aria-controls="year-popover"><svg class="ui-icon" aria-hidden="true"><use href="#icon-plus"></use></svg></button>
+            <div class="year-popover" id="year-popover" role="dialog" aria-label="Añadir otro año" hidden>
+              <form id="year-form" novalidate>
+                <div class="year-popover-controls">
+                  <label>Año <input id="new-year" type="text" inputmode="numeric" maxlength="4" autocomplete="off" aria-describedby="year-error" required></label>
+                  <button type="submit">Añadir</button>
+                </div>
+                <p class="error" id="year-error" role="alert"></p>
+              </form>
+            </div>
+          </div>
+        </div>
+        <div class="chart-key" id="chart-key">
+          <span><i class="swatch gross" aria-hidden="true"></i> Bruto</span>
+          <span><i class="swatch net" aria-hidden="true"></i> Neto</span>
+        </div>
+        <button type="button" class="secondary year-edge" id="add-previous-year"></button>
+        <div id="chart"></div>
+        <button type="button" class="secondary year-edge" id="add-next-year"></button>
+        <p id="demo-notice" class="notice" hidden>Estás editando un historial ficticio de 2018 a 2026. Los cambios del ejemplo son temporales.</p>
+      </section>
+
+      <div class="ledger-column">
+        <section class="card ledger-card" aria-labelledby="ledger-heading">
+          <div class="card-header">
+            <h2 id="ledger-heading"><svg class="ui-icon" aria-hidden="true"><use href="#icon-receipt"></use></svg> Nóminas</h2>
+            <div class="actions">
+              <button class="secondary" id="open-catalog" type="button" aria-haspopup="dialog"><svg class="ui-icon" aria-hidden="true"><use href="#icon-catalog"></use></svg> Catálogo</button>
+            </div>
+          </div>
+          <p class="hint" id="paste-hint"><svg class="ui-icon" aria-hidden="true"><use href="#icon-info"></use></svg> Si pegas bruto y neto desde Excel, empieza en la columna <strong>Bruto</strong>. El pegado sigue el orden de la tabla, incluidas las pagas extra.</p>
+          <div class="table-wrap" tabindex="0" role="region" aria-label="Nóminas con desplazamiento horizontal">
+            <table class="ledger" aria-labelledby="ledger-heading" aria-describedby="paste-hint">
+              <thead><tr><th scope="col">Periodo</th><th scope="col">Bruto</th><th scope="col">Neto</th><th scope="col">Empresa</th><th scope="col">Concepto</th><th scope="col" class="paycheck-actions">Acciones</th></tr></thead>
+              <tbody id="ledger"></tbody>
+            </table>
+          </div>
+          <div class="ledger-footer">
+            <div class="actions">
+              <button id="clear-year" class="secondary clear-year-button" type="button" aria-label="Limpiar año" title="Limpiar año" aria-haspopup="dialog"><svg class="ui-icon" aria-hidden="true"><use href="#icon-broom"></use></svg></button>
+              <button class="secondary" id="open-fill" type="button" aria-haspopup="dialog"><svg class="ui-icon" aria-hidden="true"><use href="#icon-sheets"></use></svg> Rellenar año</button>
+            </div>
+            <label class="ledger-forecast">
+              <span><svg class="ui-icon" aria-hidden="true"><use href="#icon-target"></use></svg> Previsión bruta anual<span class="visually-hidden"> en euros</span></span>
+              <span class="with-unit"><input id="forecast" inputmode="decimal" placeholder="Opcional" maxlength="24"><span aria-hidden="true">€</span></span>
+            </label>
+          </div>
+        </section>
+        <section class="card summary-card" aria-labelledby="summary-heading">
+          <h2 id="summary-heading"><svg class="ui-icon" aria-hidden="true"><use href="#icon-wallet"></use></svg> Resumen de <span id="summary-year"></span></h2>
+          <dl class="balance-summary" id="summary"></dl>
+          <h3 id="companies-heading"><svg class="ui-icon" aria-hidden="true"><use href="#icon-company"></use></svg> Totales por empresa</h3>
+          <div id="company-summary"></div>
+        </section>
+      </div>
+    </div>
+
+    <section class="card comparison-card" aria-labelledby="comparison-heading">
+      <div class="card-header">
+        <h2 id="comparison-heading"><svg class="ui-icon" aria-hidden="true"><use href="#icon-sheets"></use></svg> Comparativa anual</h2>
+        <div class="actions comparison-controls">
+          <label class="comparison-view">Vista
+            <select id="comparison-view">
+              <option value="summary">Resumen</option>
+              <option value="gross">Bruto por periodo</option>
+              <option value="net">Neto por periodo</option>
+            </select>
+          </label>
+          <button type="button" class="secondary" id="comparison-mode" aria-pressed="false" aria-controls="comparison-table comparison-graph"><svg class="ui-icon" aria-hidden="true"><use href="#icon-chart"></use></svg> Gráfico</button>
+        </div>
+      </div>
+      <div class="comparison-graph" id="comparison-graph" hidden>
+        <div id="comparison-key" class="chart-key" hidden></div>
+        <div id="comparison-plot" class="table-wrap" role="region" aria-label="Gráfico de la comparativa"></div>
+      </div>
+      <div class="table-wrap" id="comparison-table" tabindex="0" role="region" aria-label="Comparativa con desplazamiento horizontal">
+        <table class="comparison" aria-labelledby="comparison-heading">
+          <thead id="comparison-head"></thead>
+          <tbody id="comparison-body"></tbody>
+        </table>
+      </div>
+      <details class="indicator-guide">
+        <summary>Cómo se calculan los indicadores</summary>
+        <ul>
+          <li>Los totales suman los importes anotados. Los campos vacíos quedan pendientes y un cero cuenta como importe registrado.</li>
+          <li>El salario medio divide cada total por el número de periodos con ese importe, incluidas las pagas extra. Las nóminas del mismo mes cuentan juntas.</li>
+          <li>El porcentaje de deducciones usa solo los periodos con bruto y neto informados. Se divide la diferencia entre ambos por el bruto de esos periodos.</li>
+          <li>La desviación compara el bruto registrado con la previsión anual. La variación interanual compara importes con los del año anterior. Si faltan pagas, estas comparaciones son parciales.</li>
+        </ul>
+      </details>
+    </section>
+
+    <section class="card salary-guide" aria-labelledby="guide-heading">
+      <h2 id="guide-heading"><svg class="ui-icon" aria-hidden="true"><use href="#icon-guide"></use></svg> Cómo usar el historial salarial</h2>
+      <ol class="guide-steps" role="list">
+        <li>
+          <h3><svg class="ui-icon" aria-hidden="true"><use href="#icon-calendar"></use></svg> Prepara el año</h3>
+          <p>Selecciona un año en <strong>Evolución anual</strong> o usa los botones <strong>+</strong> para ampliar el historial. Si quieres medir la desviación, escribe la previsión bruta al pie de las nóminas.</p>
+        </li>
+        <li>
+          <h3><svg class="ui-icon" aria-hidden="true"><use href="#icon-receipt"></use></svg> Registra las nóminas</h3>
+          <p>Escribe el bruto y el neto, pega desde Excel o usa <strong>Rellenar año</strong> para aplicar los mismos datos a varios meses. Pulsa <strong>+</strong> para añadir otra nómina al mismo periodo.</p>
+        </li>
+        <li>
+          <h3><svg class="ui-icon" aria-hidden="true"><use href="#icon-chart"></use></svg> Revisa la evolución</h3>
+          <p>Cambia la <strong>Vista</strong> de la comparativa para revisar los totales anuales o contrastar el bruto y el neto por periodo.</p>
+        </li>
+      </ol>
+      <p class="guide-note"><svg class="ui-icon" aria-hidden="true"><use href="#icon-info"></use></svg> Tu historial se guarda en este navegador.</p>
+    </section>
+
+    <footer class="page-footer">
+      <p class="page-footer-credit">Creado por <a href="https://github.com/diego-gv">diego-gv</a> · <a href="https://github.com/diego-gv/salary-tracker/blob/main/LICENSE">Licencia MIT</a></p>
+      <div class="page-footer-brand">
+        <strong>Historial salarial</strong>
+        <span class="version-tag" title="Versión de la aplicación">v1.0.0</span>
+      </div>
+      <a class="back-to-top" href="#page-title">Volver arriba <svg class="ui-icon" aria-hidden="true"><use href="#icon-arrow-up"></use></svg></a>
+    </footer>
+  </main>
+
+  <dialog id="fill-dialog" aria-labelledby="fill-title">
+    <form id="fill-form">
+      <h2 id="fill-title"><svg class="ui-icon" aria-hidden="true"><use href="#icon-sheets"></use></svg> Rellenar año</h2>
+      <p>Completa solo los campos vacíos de la primera nómina de cada periodo elegido. Con 14 pagas se incluyen las extras de junio y diciembre que entren en el intervalo.</p>
+      <label>Pagas <select id="fill-pay-count"><option value="12">12 pagas</option><option value="14">14 pagas</option></select></label>
+      <div class="field-row">
+        <label>Desde <select id="fill-start"></select></label>
+        <label>Hasta <select id="fill-end"></select></label>
+      </div>
+      <div class="field-row">
+        <label>
+          <span>Bruto<span class="visually-hidden"> en euros</span></span>
+          <span class="with-unit"><input id="fill-gross" inputmode="decimal" maxlength="24" placeholder="Opcional"><span aria-hidden="true">€</span></span>
+        </label>
+        <label>
+          <span>Neto<span class="visually-hidden"> en euros</span></span>
+          <span class="with-unit"><input id="fill-net" inputmode="decimal" maxlength="24" placeholder="Opcional"><span aria-hidden="true">€</span></span>
+        </label>
+      </div>
+      <div class="field-row">
+        <label>Empresa <select id="fill-company"></select></label>
+        <label>Concepto <select id="fill-concept"></select></label>
+      </div>
+      <p class="error" id="fill-error" role="alert"></p>
+      <div class="actions dialog-actions">
+        <button class="secondary" data-close type="button">Cancelar</button>
+        <button type="submit">Rellenar</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="catalog-dialog" aria-labelledby="catalog-heading">
+    <header class="dialog-header">
+      <h2 id="catalog-heading"><svg class="ui-icon" aria-hidden="true"><use href="#icon-catalog"></use></svg> Catálogo</h2>
+      <button class="dialog-close" data-close type="button" aria-label="Cerrar"><svg class="ui-icon" aria-hidden="true"><use href="#icon-close"></use></svg></button>
+    </header>
+    <div class="dialog-body">
+      <section class="catalog-section" aria-labelledby="catalog-company-heading">
+        <h3 id="catalog-company-heading"><svg class="ui-icon" aria-hidden="true"><use href="#icon-company"></use></svg> Empresas</h3>
+        <form id="catalog-company-form">
+          <table class="catalog-table catalog-companies" aria-labelledby="catalog-company-heading">
+            <thead><tr><th scope="col">Nombre</th><th scope="col">Logo</th><th scope="col">Acciones</th></tr></thead>
+            <tbody id="catalog-company-rows"></tbody>
+          </table>
+          <p id="catalog-company-error" class="error" role="alert"></p>
+        </form>
+      </section>
+      <section class="catalog-section" aria-labelledby="catalog-concept-heading">
+        <h3 id="catalog-concept-heading"><svg class="ui-icon" aria-hidden="true"><use href="#icon-receipt"></use></svg> Conceptos</h3>
+        <form id="catalog-concept-form">
+          <table class="catalog-table" aria-labelledby="catalog-concept-heading">
+            <thead><tr><th scope="col">Descripción</th><th scope="col">Acciones</th></tr></thead>
+            <tbody id="catalog-concept-rows"></tbody>
+          </table>
+          <p id="catalog-concept-error" class="error" role="alert"></p>
+        </form>
+      </section>
+      <p id="catalog-status" role="status"></p>
+    </div>
+  </dialog>
+  <ul id="company-options" class="company-options" role="listbox" aria-label="Empresas del catálogo" hidden></ul>
+
+  <dialog id="data-dialog" aria-labelledby="data-title">
+    <header class="dialog-header">
+      <h2 id="data-title">Importar o exportar datos</h2>
+      <button class="dialog-close" data-close type="button" aria-label="Cerrar" autofocus><svg class="ui-icon" aria-hidden="true"><use href="#icon-close"></use></svg></button>
+    </header>
+    <div class="dialog-body data-body">
+      <p id="data-description"></p>
+      <p class="data-meta" id="data-meta">Última modificación <span id="data-last-modified"></span></p>
+      <p class="notice warning" id="data-storage-warning" role="status" hidden></p>
+      <section class="data-field" aria-labelledby="data-export-heading">
+        <h3 id="data-export-heading">Exportar datos</h3>
+        <div class="actions">
+          <button id="download-csv" type="button"><svg class="ui-icon" aria-hidden="true"><use href="#icon-download"></use></svg> Descargar CSV</button>
+        </div>
+      </section>
+      <section class="data-field" id="import-area" aria-labelledby="data-import-heading">
+        <h3 id="data-import-heading">Importar datos</h3>
+        <form id="csv-import-form" class="data-import-form">
+          <div class="actions data-file-picker">
+            <input id="csv-import-file" type="file" accept=".csv,text/csv" hidden>
+            <button type="button" id="csv-import-pick" aria-describedby="data-import-hint"><svg class="ui-icon" aria-hidden="true"><use href="#catalog-upload"></use></svg> Seleccionar CSV</button>
+            <span class="data-file-name" id="csv-import-name" role="status"></span>
+          </div>
+          <p id="data-import-hint">Usa un CSV exportado desde esta página o rellena la plantilla. La importación reemplaza el historial y el catálogo.</p>
+          <p id="csv-import-error" class="error" role="alert"></p>
+          <div class="actions">
+            <button type="submit" id="csv-import-submit" disabled>Revisar e importar CSV</button>
+            <a class="data-template-link" id="download-template" href="plantilla-historial-salarial.csv" download>Descargar plantilla</a>
+          </div>
+        </form>
+      </section>
+      <section class="data-field" aria-labelledby="data-json-heading">
+        <h3 id="data-json-heading">Copia en formato JSON</h3>
+        <form id="import-form" class="data-import-form">
+          <div class="actions">
+            <button id="backup" class="secondary" type="button"><svg class="ui-icon" aria-hidden="true"><use href="#icon-download"></use></svg> Descargar JSON</button>
+            <input id="import-file" type="file" accept=".json,application/json" hidden>
+            <button class="secondary" type="button" id="import-pick"><svg class="ui-icon" aria-hidden="true"><use href="#catalog-upload"></use></svg> Seleccionar JSON</button>
+            <button class="secondary" type="submit" id="import-submit" disabled>Revisar e importar JSON</button>
+          </div>
+          <span class="data-file-name" id="import-name" role="status"></span>
+          <p id="import-error" class="error" role="alert"></p>
+        </form>
+      </section>
+    </div>
+  </dialog>
+
+  <dialog id="confirm-dialog" aria-labelledby="confirm-title">
+    <form method="dialog">
+      <h2 id="confirm-title"></h2>
+      <p id="confirm-message"></p>
+      <div class="actions dialog-actions">
+        <button class="secondary" value="cancel" autofocus>Cancelar</button>
+        <button id="confirm-action" class="danger" value="confirm"></button>
+      </div>
+    </form>
+  </dialog>
+  <template id="trash-icon"><svg class="ui-icon" aria-hidden="true"><use href="#icon-trash"></use></svg></template>
+  <template id="catalog-edit-icon"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 16 11-11 3 3L8 19l-4 1 1-4Zm9-9 3 3"/></svg></template>
+  <template id="catalog-plus-icon"><svg class="ui-icon" aria-hidden="true"><use href="#icon-plus"></use></svg></template>
+  <template id="catalog-upload-icon"><svg class="ui-icon" aria-hidden="true"><use href="#catalog-upload"></use></svg></template>
+  <template id="company-chevron-icon"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></template>
+  <template id="catalog-save-icon"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 4 4L19 6"/></svg></template>
+  <template id="catalog-cancel-icon"><svg class="ui-icon" aria-hidden="true"><use href="#icon-close"></use></svg></template>
+  <noscript>Activa JavaScript para editar tu historial salarial.</noscript>
+</body>
+</html>

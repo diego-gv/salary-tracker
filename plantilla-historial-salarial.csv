@@ -1,0 +1,18 @@
+﻿tipo;año;periodo;empresa;concepto;bruto;neto;base64
+año;2026;;;;;;
+nómina;2026;Enero;;Nómina;;;
+nómina;2026;Febrero;;Nómina;;;
+nómina;2026;Marzo;;Nómina;;;
+nómina;2026;Abril;;Nómina;;;
+nómina;2026;Mayo;;Nómina;;;
+nómina;2026;Junio;;Nómina;;;
+nómina;2026;Extra 1;;Nómina;;;
+nómina;2026;Julio;;Nómina;;;
+nómina;2026;Agosto;;Nómina;;;
+nómina;2026;Septiembre;;Nómina;;;
+nómina;2026;Octubre;;Nómina;;;
+nómina;2026;Noviembre;;Nómina;;;
+nómina;2026;Diciembre;;Nómina;;;
+nómina;2026;Extra 2;;Nómina;;;
+empresa;;;Google;;;;PCEtLSBHb29nbGUgRywgZnJvbSB0aGUgbG9jYWxseSBpbnN0YWxsZWQgVmlzdWFsIFN0dWRpbyBDb2RlIGFzc2V0cy4gLS0+Cjxzdmcgd2lkdGg9IjE2IiBoZWlnaHQ9IjE2IiB2aWV3Qm94PSIwIDAgMTYgMTYiIGZpbGw9Im5vbmUiIHhtbG5zPSJodHRwOi8vd3d3LnczLm9yZy8yMDAwL3N2ZyI+PHBhdGggZD0iTTE1LjY4IDguMTgyYzAtLjU2Ny0uMDUtMS4xMTMtLjE0NS0xLjYzN0g4VjkuNjRoNC4zMDVhMy42OCAzLjY4IDAgMCAxLTEuNTk2IDIuNDE1djIuMDA3aDIuNTg2YzEuNTEyLTEuMzkzIDIuMzg1LTMuNDQ0IDIuMzg1LTUuODhaIiBmaWxsPSIjNDI4NUY0Ii8+PHBhdGggZD0iTTggMTZjMi4xNiAwIDMuOTctLjcxNiA1LjI5NC0xLjkzOGwtMi41ODUtMi4wMDdjLS43MTYuNDgtMS42MzMuNzYzLTIuNzA5Ljc2My0yLjA4NCAwLTMuODQ3LTEuNDA3LTQuNDc2LTMuMjk4SC44NXYyLjA3M0E3Ljk5NyA3Ljk5NyAwIDAgMCA4IDE2WiIgZmlsbD0iIzM0QTg1MyIvPjxwYXRoIGQ9Ik0zLjUyNCA5LjUyYy0uMTYtLjQ4LS4yNTEtLjk5My0uMjUxLTEuNTJzLjA5LTEuMDQuMjUtMS41MlY0LjQwN0guODUyQTcuOTk4IDcuOTk4IDAgMCAwIDAgOGMwIDEuMjkuMzEgMi41MTMuODUgMy41OTNMMy41MjUgOS41MloiIGZpbGw9IiNGQkJDMDQiLz48cGF0aCBkPSJNOCAzLjE4MmMxLjE3NCAwIDIuMjI5LjQwMyAzLjA1OCAxLjE5NmwyLjI5NS0yLjI5NEMxMS45NjcuNzkzIDEwLjE1NiAwIDggMEE3Ljk5NyA3Ljk5NyAwIDAgMCAuODUgNC40MDdMMy41MjUgNi40OEM0LjE1MyA0LjU5IDUuOTE2IDMuMTgyIDggMy4xODJaIiBmaWxsPSIjRTk0MjM1Ii8+PC9zdmc+Cg==
+concepto;;;;Nómina;;;
