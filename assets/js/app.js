@@ -23,6 +23,7 @@ const catalogEdit = { company: -1, concept: -1 };
 let storageProblem = "";
 let lastModified = null;
 let readingBackup = false;
+let dataDialogSession = 0;
 let companyOptionsInput = null;
 let activeCompanyOption = null;
 
@@ -100,12 +101,6 @@ function signed(value, formatter) {
   return value > 0 ? "+" + formatter(value) : formatter(value);
 }
 
-function changeText(change) {
-  if (change.amount === null) return unavailable;
-  const amount = signed(change.amount, money);
-  return change.rate === null ? amount : amount + " · " + signed(change.rate, rate);
-}
-
 function signClass(value) {
   if (value > 0) return "positive";
   if (value < 0) return "negative";
@@ -124,6 +119,7 @@ function yearButton(year, primary = false) {
 function renderEditor() {
   closeCompanyOptions();
   const year = selected();
+  $("ledger-year").textContent = year.year;
   $("forecast").value = amountText(year.forecast);
   $("forecast").removeAttribute("aria-invalid");
 
@@ -182,6 +178,7 @@ function renderPaycheck(entry, payment, year, period, index, part, line) {
   concept.setAttribute("aria-label", "Concepto de " + name);
   const currentSource = entry.source ?? payment.source;
   const currentLabel = Salary.sourceLabel(currentSource);
+  concept.title = currentLabel || unavailable;
   const choices = catalog.origins.map(name => new Option(name, Salary.conceptCode(name)));
   const matching = choices.find(option => option.text === currentLabel);
   if (currentSource && !matching) choices.push(new Option(currentLabel, currentSource));
@@ -193,8 +190,9 @@ function renderPaycheck(entry, payment, year, period, index, part, line) {
   const actionCell = row.insertCell();
   actionCell.className = "paycheck-actions";
   const button = part
-    ? iconButton("Quitar nómina " + (part + 1) + " de " + period, "trash-icon", "danger")
-    : iconButton("Añadir nómina a " + period, "catalog-plus-icon", "add-entry");
+    ? iconButton("Eliminar desglose", "trash-icon", "danger")
+    : iconButton("Añadir desglose", "catalog-plus-icon", "add-entry");
+  button.setAttribute("aria-label", part ? "Eliminar desglose " + (part + 1) + " de " + period : "Añadir desglose en " + period);
   button.dataset.paycheckAction = part ? "remove" : "add";
   button.dataset.row = index;
   button.dataset.part = part;
@@ -355,7 +353,11 @@ function paycheckFor(input) {
 }
 
 function updatePaycheckInput(input, value) {
-  Salary.updatePaycheck(selected().payments[input.dataset.row], Number(input.dataset.part), input.dataset.field, value);
+  Salary.applyPaycheckChanges(selected(), [paycheckChange(input, value)]);
+}
+
+function paycheckChange(input, value) {
+  return { row: Number(input.dataset.row), part: Number(input.dataset.part), field: input.dataset.field, value };
 }
 
 function renderSummary(summary) {
@@ -364,7 +366,7 @@ function renderSummary(summary) {
   const metrics = [
     ["Bruto registrado", money(summary.gross), summary.grossCount + " importes brutos"],
     ["Neto registrado", money(summary.net), summary.netCount + " importes netos"],
-    ["Deducciones", rate(summary.deductionRate), summary.deductions === null ? "Sin periodos con bruto y neto" : money(summary.deductions) + " · " + summary.pairedCount + " periodos"],
+    ["Deducciones", rate(summary.deductionRate), summary.deductions === null ? "Sin nóminas con bruto y neto" : money(summary.deductions) + " · " + summary.pairedCount + (summary.pairedCount === 1 ? " nómina" : " nóminas")],
     ["Desviación de la previsión", signed(variance.rate, rate), variance.amount === null ? "Previsión " + money(selected().forecast) : signed(variance.amount, money) + " sobre " + money(selected().forecast), signClass(variance.rate)],
   ];
   $("summary").replaceChildren(...metrics.map(([label, value, note, className = ""]) => {
@@ -423,6 +425,7 @@ function renderChart(entries) {
       const existing = button.parentElement;
       existing.children[1].replaceWith(series);
       existing.lastElementChild.disabled = disableRemoval;
+      existing.lastElementChild.setAttribute("aria-haspopup", hasAmounts ? "dialog" : "false");
       return existing;
     }
     const remove = element("button", "", "secondary danger remove-year");
@@ -431,7 +434,7 @@ function renderChart(entries) {
     remove.disabled = disableRemoval;
     remove.title = "Eliminar " + entry.year;
     remove.setAttribute("aria-label", remove.title);
-    remove.setAttribute("aria-haspopup", "dialog");
+    remove.setAttribute("aria-haspopup", hasAmounts ? "dialog" : "false");
     remove.append($("trash-icon").content.cloneNode(true));
     row.append(yearButton(entry.year, entry.year === activeYear), series, remove);
     return row;
@@ -469,62 +472,249 @@ function renderCompanies() {
   $("company-summary").replaceChildren(table);
 }
 
-function renderComparison(entries, updateHeading = true) {
+const comparisonYearMarks = {
+  partial: { icon: "#icon-year-partial", label: "Parcial", colorClass: "comparison-partial" },
+  extrapolation: { icon: "#icon-year-extrapolation", label: "Extrapolación", colorClass: "comparison-extrapolation" },
+};
+
+function comparisonYearMark({ icon, label, colorClass }) {
+  const mark = element("span", "", "comparison-year-status " + colorClass);
+  mark.setAttribute("aria-hidden", "true");
+  mark.title = label;
+  mark.append(comparisonIcon(icon));
+  return mark;
+}
+
+function comparisonIcon(reference) {
+  const icon = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  const use = document.createElementNS("http://www.w3.org/2000/svg", "use");
+  icon.setAttribute("class", "ui-icon");
+  icon.setAttribute("aria-hidden", "true");
+  use.setAttribute("href", reference);
+  icon.append(use);
+  return icon;
+}
+
+function renderComparisonYearLegend(showExtrapolation) {
+  const legend = $("comparison-year-legend");
+  const marks = [comparisonYearMarks.partial];
+  if (showExtrapolation) marks.push(comparisonYearMarks.extrapolation);
+  legend.replaceChildren(...marks.map(mark => {
+    const item = element("span", "", "comparison-year-legend-item");
+    item.append(comparisonYearMark(mark), element("span", mark.label));
+    return item;
+  }));
+}
+
+function renderComparison(entries) {
   const view = $("comparison-view").value;
   const graphMode = comparisonMode === "graph";
-  $("comparison-table").hidden = graphMode;
+  const isSummary = view === "summary";
+  const isDeductions = view === "deductions";
+  const tableRegion = $("comparison-table");
+  tableRegion.hidden = graphMode;
   $("comparison-graph").hidden = !graphMode;
+  renderComparisonInfo(view);
   if (graphMode) {
     renderComparisonGraph(entries, view);
     return;
   }
-  if (updateHeading) {
-    const heading = element("tr");
-    const firstHeading = element("th", view === "summary" ? "Indicador" : "Periodo");
-    firstHeading.scope = "col";
-    heading.append(firstHeading);
-    for (const { entry } of entries) {
-      const current = entry.year === activeYear;
-      const cell = element("th", entry.year, current ? "current" : "");
-      cell.scope = "col";
-      if (current) cell.setAttribute("aria-current", "true");
-      heading.append(cell);
+  tableRegion.style.setProperty("--comparison-column-count", String(entries.length + 1));
+  const heading = element("tr");
+  const firstHeading = element("th", isSummary || isDeductions ? "Indicador" : "Periodo");
+  firstHeading.scope = "col";
+  heading.append(firstHeading);
+  for (const { entry, summary } of entries) {
+    const current = entry.year === activeYear;
+    const cell = element("th", entry.year, current ? "current" : "");
+    cell.scope = "col";
+    if (current) cell.setAttribute("aria-current", "true");
+    const partial = (summary.gross !== null || summary.net !== null)
+      && (!summary.monthlyComplete.gross || !summary.monthlyComplete.net);
+    const marks = [
+      partial && comparisonYearMarks.partial,
+      summary.hasExtrapolation && comparisonYearMarks.extrapolation,
+    ].filter(Boolean);
+    if (marks.length) {
+      cell.setAttribute("aria-label", [entry.year, ...marks.map(mark => mark.label)].join(", "));
+      cell.append(...marks.map(comparisonYearMark));
     }
-    $("comparison-head").replaceChildren(heading);
+    heading.append(cell);
   }
+  $("comparison-head").replaceChildren(heading);
+  renderComparisonYearLegend(entries.some(({ summary }) => summary.hasExtrapolation));
 
-  const lookup = new Map(entries.map(({ entry, summary }) => [entry.year, summary]));
-  const rows = view === "summary" ? [
-    ["Total bruto", ({ summary }) => money(summary.gross)],
-    ["Total neto", ({ summary }) => money(summary.net)],
-    ["Deducciones", ({ summary }) => rate(summary.deductionRate)],
-    ["Previsión bruta", ({ entry }) => money(entry.forecast)],
-    ["Desviación", ({ summary }) => changeText(summary.variance), ({ summary }) => summary.variance.amount],
-    ["Salario medio bruto", ({ summary }) => money(summary.avgGross)],
-    ["Salario medio neto", ({ summary }) => money(summary.avgNet)],
-    ["Variación del bruto", item => changeText(annualChange(item, "gross")), item => annualChange(item, "gross").amount],
-    ["Variación del neto", item => changeText(annualChange(item, "net")), item => annualChange(item, "net").amount],
-    ["Importes bruto / neto", ({ summary }) => summary.grossCount + " / " + summary.netCount],
-  ] : [
-    ...Salary.periods.map((name, index) => [name, ({ entry }) => money(entry.payments[index][view])]),
+  const previousYears = new Map(entries.map(({ entry, summary }) => [entry.year, summary]));
+  const variationHelp = [
+    ["Año anterior", "La diferencia se muestra en porcentaje y en euros."],
+  ];
+  const averageHelp = [
+    ["Cálculo", "Total anual dividido entre los periodos con importe registrado."],
+  ];
+  const summaryRows = [
+    ["Total bruto", ({ summary }) => money(summary.gross), "comparison-total"],
+    ["Total neto", ({ summary }) => money(summary.net), "comparison-total"],
+    ["Cobertura", ({ summary }) => comparisonCoverage(summary.coverage), "", [
+      ["9/12 (+1)", "Nueve meses y una paga extra con importes sin extrapolar."],
+      ["Bruto y neto", "Se muestran por separado cuando su cobertura es distinta."],
+    ]],
+    ["Variación del bruto", item => annualChange(item, "gross"), "comparison-section-start", variationHelp],
+    ["Variación del neto", item => annualChange(item, "net"), "", variationHelp],
+    ["Previsión bruta", ({ entry }) => money(entry.forecast), "comparison-section-start"],
+    ["Balance de la previsión", ({ entry, summary }) => comparisonForecast(entry.forecast, summary), "", [
+      ["Con meses pendientes de bruto", "El porcentaje indica qué parte del bruto previsto está registrada."],
+      ["Con el bruto de los 12 meses completo", "Se muestra la diferencia frente a la previsión en porcentaje y en euros."],
+    ]],
+    ["Bruto medio por periodo", ({ summary }) => money(summary.avgGross), "comparison-section-start", averageHelp],
+    ["Neto medio por periodo", ({ summary }) => money(summary.avgNet), "", averageHelp],
+    ["Deducciones totales", ({ summary }) => summary.deductions === null ? unavailable : {
+      value: summary.deductionRate === null ? money(summary.deductions) : rate(summary.deductionRate),
+      note: summary.deductionRate === null ? "" : money(summary.deductions),
+    }, "", [
+      ["Bruto − neto", "Se calcula con las nóminas que tienen ambos importes. El porcentaje se calcula sobre el bruto de esas nóminas."],
+      ["Qué incluye", "La retención del IRPF, las cotizaciones del trabajador y otros descuentos que reduzcan el neto."],
+    ]],
+  ];
+  const deductionRows = [
+    ["Deducciones sobre el bruto", ({ summary }) => rate(summary.deductionRate)],
+    ["Deducciones totales", ({ summary }) => money(summary.deductions)],
+  ];
+  const periodRows = [
+    ...Salary.periods.map((name, index) => [name, ({ entry, summary }) => {
+      const value = money(entry.payments[index][view]);
+      return summary.extrapolatedPeriods[index][view] ? {
+        value,
+        tone: "comparison-extrapolation",
+        description: "Incluye importes extrapolados",
+      } : value;
+    }]),
     ["Total", ({ summary }) => money(summary[view])],
   ];
 
+  const rows = { summary: summaryRows, deductions: deductionRows }[view] ?? periodRows;
+
   function annualChange({ entry, summary }, field) {
-    return Salary.change(summary[field], lookup.get(entry.year - 1)?.[field] ?? null);
+    const previous = previousYears.get(entry.year - 1);
+    const change = Salary.change(summary[field], previous?.[field] ?? null);
+    if (change.amount === null) return unavailable;
+    return comparisonChange(change);
   }
 
-  $("comparison-body").replaceChildren(...rows.map(([label, value, color]) => {
-    const row = element("tr");
+  function renderRow([label, format, className, help], rowId) {
+    const row = element("tr", "", className);
     const title = element("th", label);
     title.scope = "row";
+    if (help) title.append(...comparisonInfo(label, help, "comparison-help-" + rowId));
     row.append(title);
-    for (const entry of entries) {
-      const classes = [entry.entry.year === activeYear ? "current" : "", color ? signClass(color(entry)) : ""];
-      row.append(element("td", value(entry), classes.join(" ")));
+    for (const item of entries) {
+      const cell = element("td", "", item.entry.year === activeYear ? "current" : "");
+      const result = format(item);
+      if (typeof result === "string") {
+        cell.textContent = result;
+      } else {
+        const value = element("span", result.value, result.tone);
+        if (result.description) {
+          value.title = result.description;
+          value.append(element("span", " · " + result.description, "visually-hidden"));
+        }
+        cell.append(value);
+        if (result.note) cell.append(element("span", result.note, "comparison-note"));
+      }
+      row.append(cell);
     }
     return row;
-  }));
+  }
+
+  $("comparison-body").replaceChildren(...rows.map((row, index) => renderRow(row, "summary-" + index)));
+}
+
+function renderComparisonInfo(view) {
+  const info = $("comparison-general-info");
+  const context = comparisonMode + "-" + view;
+  if (info.dataset.context === context) return;
+
+  const help = [
+    ["Importes", "Un campo vacío queda pendiente. Un cero cuenta como importe registrado."],
+    ["Periodos", "Las nóminas de un mismo mes se suman. Cada paga extra es opcional y cuenta como un periodo aparte."],
+  ];
+  if (view === "deductions") {
+    help.push(["Deducciones totales", "Se resta el neto del bruto de las nóminas con ambos importes. El porcentaje se calcula sobre el bruto de esas nóminas."]);
+    if (comparisonMode === "graph") {
+      help.push(["Unidad", "Elige en la leyenda entre el porcentaje del bruto y el importe total en euros."]);
+    }
+  } else if (comparisonMode === "graph") {
+    if (view === "summary") {
+      help.push(
+        ["Totales por año", "Las líneas continuas muestran el bruto y el neto registrados."],
+        ["Previsión bruta", "La línea discontinua muestra el importe anual previsto."],
+      );
+    } else {
+      help.push(
+        ["Leyenda", "Pulsa un año para mostrar u ocultar su línea."],
+        ["Tramos punteados", "Indican que faltan datos entre dos puntos."],
+      );
+    }
+  } else if (view === "summary") {
+    help.push(
+      ["Parcial", "Falta completar el bruto o el neto de algún mes. Las pagas extra quedan fuera de esta comprobación. En las variaciones, pueden faltar datos en cualquiera de los dos años comparados."],
+      ["Extrapolación", "Los importes extrapolados se suman a los totales y quedan fuera de la cobertura."],
+    );
+  } else {
+    help.push(["Extrapolación", "Las cifras en morado incluyen importes extrapolados."]);
+  }
+  info.replaceChildren(...comparisonInfo("Comparativa anual", help, "comparison-help-general"));
+  info.dataset.context = context;
+}
+
+function comparisonInfo(label, help, id) {
+  const button = element("button", "", "comparison-info");
+  button.type = "button";
+  button.setAttribute("aria-label", "Información sobre " + label.toLowerCase());
+  button.setAttribute("aria-describedby", id);
+  button.append(comparisonIcon("#icon-info"));
+  const tooltip = element("span", "", "comparison-tooltip");
+  tooltip.id = id;
+  tooltip.setAttribute("role", "tooltip");
+  tooltip.append(element("strong", label, "comparison-tooltip-title"));
+  for (const [heading, text] of help) {
+    const line = element("span", "", "comparison-tooltip-line");
+    line.append(element("strong", heading), element("span", " " + text));
+    tooltip.append(line);
+  }
+  return [button, tooltip];
+}
+
+function comparisonCoverage({ gross, net }) {
+  function coverageText({ months, extras }) {
+    return months + "/" + Salary.months.length + (extras ? " (+" + extras + ")" : "");
+  }
+
+  const grossText = coverageText(gross);
+  const netText = coverageText(net);
+  if (grossText !== netText) return {
+    value: "Bruto · " + grossText,
+    note: "Neto · " + netText,
+  };
+  if (gross.pending && net.pending) return { value: grossText, note: "Bruto y neto pendientes" };
+  if (gross.pending) return { value: grossText, note: "Bruto pendiente" };
+  if (net.pending) return { value: grossText, note: "Neto pendiente" };
+  return grossText;
+}
+
+function comparisonChange({ amount, rate: ratio }) {
+  const formattedAmount = signed(amount, money);
+  return {
+    value: ratio === null ? formattedAmount : signed(ratio, rate),
+    note: ratio === null ? "" : formattedAmount,
+    tone: signClass(amount),
+  };
+}
+
+function comparisonForecast(forecast, summary) {
+  if (summary.variance.amount === null) return unavailable;
+  if (summary.monthlyComplete.gross) return comparisonChange(summary.variance);
+  if (forecast === 0) return { value: unavailable, note: "Previsión de 0 €" };
+  return { value: rate(summary.gross / forecast), note: "del bruto previsto" };
 }
 
 function comparisonYears() {
@@ -532,11 +722,45 @@ function comparisonYears() {
 }
 
 function renderComparisonGraph(entries, view) {
-  let labels;
   let series;
   let description;
-  if (view === "summary") {
-    labels = entries.map(({ entry }) => ({ short: String(entry.year), full: String(entry.year) }));
+  let formatAxis;
+  const isDeductions = view === "deductions";
+  const deductionAmountMode = isDeductions && $("deduction-chart-euros").checked;
+  const annual = view === "summary" || isDeductions;
+  const extrapolatedYears = new Set(entries.filter(({ summary }) => summary.hasExtrapolation).map(({ entry }) => entry.year));
+  const labels = annual
+    ? entries.map(({ entry }) => ({
+      short: String(entry.year),
+      full: String(entry.year) + (extrapolatedYears.has(entry.year) ? " (con extrapolación)" : ""),
+      mark: extrapolatedYears.has(entry.year) ? comparisonYearMarks.extrapolation : null,
+    }))
+    : Salary.periods.map((period, index) => ({
+      short: index === 6 ? "☀️" : index === 13 ? "❄️" : period.slice(0, 3),
+      full: period,
+    }));
+
+  if (isDeductions) {
+    series = [{
+      label: deductionAmountMode ? "Deducciones totales" : "Deducciones sobre el bruto",
+      color: "#824595",
+      values: entries.map(({ summary }) => {
+        if (deductionAmountMode) return summary.deductions;
+        return summary.deductionRate === null ? null : Math.round(summary.deductionRate * 10_000);
+      }),
+      pointLabel: index => {
+        const { summary } = entries[index];
+        const amount = money(summary.deductions);
+        if (summary.deductionRate === null) return amount;
+        const percentage = rate(summary.deductionRate);
+        return deductionAmountMode ? amount + " · " + percentage : percentage + " · " + amount;
+      },
+    }];
+    if (!deductionAmountMode) formatAxis = basisPoints => rate(basisPoints / 10_000);
+    description = deductionAmountMode
+      ? "Deducciones totales por año en euros."
+      : "Deducciones totales por año, como porcentaje del bruto de las nóminas con ambos importes registrados.";
+  } else if (view === "summary") {
     series = [
       { label: "Bruto registrado", color: "#32658b", values: entries.map(({ summary }) => summary.gross) },
       { label: "Neto registrado", color: "#23734b", values: entries.map(({ summary }) => summary.net) },
@@ -544,10 +768,6 @@ function renderComparisonGraph(entries, view) {
     ];
     description = "Bruto, neto y previsión por año. Los importes exactos están en la tabla de comparativa.";
   } else {
-    labels = Salary.periods.map((period, index) => ({
-      short: index === 6 ? "☀️" : index === 13 ? "❄️" : period.slice(0, 3),
-      full: period,
-    }));
     const measure = view === "gross" ? "Bruto" : "Neto";
     series = entries.map(({ entry }, index) => ({
       year: entry.year,
@@ -563,35 +783,45 @@ function renderComparisonGraph(entries, view) {
   const visible = series.filter(item => item.year === undefined || selectedYears.has(item.year));
   const key = $("comparison-key");
   const region = $("comparison-plot");
-  const graph = ComparisonChart.chart(labels, visible, description, region.clientWidth);
-  key.hidden = !graph && view === "summary";
-  key.replaceChildren(...series.map(item => {
+  const graph = ComparisonChart.chart(labels, visible, description, region.clientWidth, formatAxis);
+  key.hidden = isDeductions || (!graph && annual);
+  $("deduction-chart-key").hidden = !isDeductions;
+  renderComparisonYearLegend(extrapolatedYears.size > 0 && (!annual || Boolean(graph)));
+  const legendSeries = isDeductions ? [] : series;
+  key.replaceChildren(...legendSeries.map(item => {
+    const extrapolated = extrapolatedYears.has(item.year);
     const label = item.year === undefined
       ? element("span")
       : element("button", "", "secondary comparison-legend-button");
     if (item.year !== undefined) {
       label.type = "button";
       label.dataset.comparisonYear = item.year;
-      label.setAttribute("aria-label", "Mostrar " + item.year + " en la gráfica");
+      label.setAttribute("aria-label", "Mostrar " + item.year + " en la gráfica" + (extrapolated ? " (con extrapolación)" : ""));
       label.setAttribute("aria-pressed", String(selectedYears.has(item.year)));
     }
     const swatch = element("i", "", "comparison-swatch");
     swatch.setAttribute("aria-hidden", "true");
     swatch.style.color = item.color;
     label.append(swatch, element("span", item.label));
+    if (extrapolated) label.append(comparisonYearMark(comparisonYearMarks.extrapolation));
     return label;
   }));
-  const message = visible.length ? "No hay importes registrados en los años visibles." : "Selecciona un año para mostrarlo en la gráfica.";
+  let message = visible.length ? "No hay importes registrados en los años visibles." : "Selecciona un año para mostrarlo en la gráfica.";
+  if (isDeductions) {
+    message = deductionAmountMode
+      ? "Aún no hay datos para calcular el importe de las deducciones."
+      : "Aún no hay datos para calcular el porcentaje de deducciones.";
+  }
   region.replaceChildren(graph ?? element("p", message, "chart-empty"));
   region.tabIndex = graph ? 0 : -1;
 }
 
-function renderResults(updateHeading = true) {
+function renderResults() {
   const entries = sortedYears().map(entry => ({ entry, summary: Salary.summarize(entry) }));
   renderSummary(entries.find(({ entry }) => entry.year === activeYear).summary);
   renderChart(entries);
   renderCompanies();
-  renderComparison(entries, updateHeading);
+  renderComparison(entries);
 }
 
 function render() {
@@ -609,17 +839,26 @@ function updateAmount(input) {
   const cents = Salary.parseAmount(input.value);
   const isForecast = input.id === "forecast";
   if (Number.isNaN(cents) || (isForecast && cents < 0)) {
-    input.setAttribute("aria-invalid", "true");
-    showStatus(isForecast ? "Introduce una previsión válida de cero o más euros." : "Introduce un importe válido en euros, con un máximo de dos decimales.", true);
-    return false;
+    return reject(isForecast ? "Introduce una previsión válida de cero o más euros." : "Introduce un importe válido en euros, con un máximo de dos decimales.");
   }
-  if (isForecast) selected().forecast = cents;
-  else updatePaycheckInput(input, cents);
+  try {
+    if (isForecast) selected().forecast = cents;
+    else updatePaycheckInput(input, cents);
+  } catch (error) {
+    return reject(error.message);
+  }
   input.value = amountText(cents);
   input.removeAttribute("aria-invalid");
   save();
-  renderResults(false);
+  renderResults();
   return true;
+
+  function reject(message) {
+    if (isForecast) input.setAttribute("aria-invalid", "true");
+    else restoreAmount(input, paycheckFor(input)[input.dataset.field]);
+    showStatus(message, true);
+    return false;
+  }
 }
 
 $("forecast").addEventListener("change", event => updateAmount(event.target));
@@ -632,12 +871,13 @@ function refreshComparison() {
 }
 
 $("comparison-view").addEventListener("change", refreshComparison);
+$("deduction-chart-key").addEventListener("change", refreshComparison);
 window.addEventListener("resize", () => {
   if (comparisonMode === "graph") refreshComparison();
 });
 $("comparison-mode").addEventListener("click", event => {
   comparisonMode = comparisonMode === "table" ? "graph" : "table";
-  event.currentTarget.setAttribute("aria-pressed", String(comparisonMode === "graph"));
+  event.currentTarget.setAttribute("aria-checked", String(comparisonMode === "graph"));
   refreshComparison();
 });
 $("comparison-key").addEventListener("click", event => {
@@ -690,9 +930,11 @@ function commitPaycheckField(input) {
   } else {
     updatePaycheckInput(input, input.value);
     input.dataset.source = input.value;
+    input.title = Salary.sourceLabel(input.value) || unavailable;
   }
   save();
   renderCompanies();
+  if (input.dataset.field === "source") refreshComparison();
 }
 $("ledger").addEventListener("keydown", event => {
   const input = event.target;
@@ -713,14 +955,17 @@ $("ledger").addEventListener("paste", event => {
   event.preventDefault();
   try {
     const changes = Salary.pasteAmounts(text, Number(input.dataset.line), input.dataset.field, $("ledger").children.length);
-    for (const { row, field, amount } of changes) {
-      const cell = $("ledger").querySelector('[data-line="' + row + '"][data-field="' + field + '"]');
-      updatePaycheckInput(cell, amount);
+    const cells = changes.map(({ row, field, amount }) => ({
+      cell: $("ledger").querySelector('[data-line="' + row + '"][data-field="' + field + '"]'),
+      amount,
+    }));
+    Salary.applyPaycheckChanges(selected(), cells.map(({ cell, amount }) => paycheckChange(cell, amount)));
+    for (const { cell, amount } of cells) {
       cell.value = amountText(amount);
       cell.removeAttribute("aria-invalid");
     }
     save(changes.length + " celdas actualizadas.");
-    renderResults(false);
+    renderResults();
   } catch (error) {
     showStatus(error.message, true);
   }
@@ -740,7 +985,7 @@ $("toggle-demo").addEventListener("click", () => {
   demo = !demo;
   selectedComparisonYears = null;
   $("toggle-demo").title = demo ? "Salir de la demo" : "Ver demo";
-  $("toggle-demo").setAttribute("aria-pressed", String(demo));
+  $("toggle-demo").setAttribute("aria-checked", String(demo));
   $("demo-notice").hidden = !demo;
   showStatus();
   render();
@@ -829,15 +1074,22 @@ function confirmAction(title, message, label, action) {
 }
 
 function removeYear(year) {
-  confirmAction("Eliminar " + year, "Se eliminarán todos los datos de este año, incluidas las nóminas y la previsión.", "Eliminar año", () => {
-    years.splice(years.findIndex(entry => entry.year === year), 1);
+  const entry = years.find(item => item.year === year);
+  if (!entry) return;
+  const remove = () => {
+    years.splice(years.indexOf(entry), 1);
     selectedComparisonYears?.delete(year);
     if (!years.length) years.push(Salary.newYear(currentYear, "", Salary.defaultConcept(catalog)));
     if (activeYear === year) activeYear = Math.max(...years.map(entry => entry.year));
     render();
     save("Año " + year + " eliminado.");
     focusActiveYear();
-  });
+  };
+  if (entry.payments.some(payment => payment.gross !== null || payment.net !== null)) {
+    confirmAction("Eliminar " + year, "Se eliminarán todos los datos de este año, incluidas las nóminas y la previsión.", "Eliminar año", remove);
+  } else {
+    remove();
+  }
 }
 
 for (const id of ["fill-start", "fill-end"]) {
@@ -873,7 +1125,7 @@ $("fill-form").addEventListener("submit", event => {
     $("fill-error").textContent = "Selecciona un intervalo válido e indica algún importe, empresa o concepto.";
     return;
   }
-  let filled = 0;
+  const changes = [];
   const includeExtras = $("fill-pay-count").value === "14";
   const year = selected();
   for (const row of Salary.periods.keys()) {
@@ -884,21 +1136,24 @@ $("fill-form").addEventListener("submit", event => {
     const entry = payment.allocations?.[0] ?? payment;
     for (const [field, amount] of [["gross", gross], ["net", net]]) {
       if (entry[field] === null && amount !== null) {
-        Salary.updatePaycheck(payment, 0, field, amount);
-        filled += 1;
+        changes.push({ row, part: 0, field, value: amount });
       }
     }
     if (company && !Salary.paycheckCompany(year, entry)) {
-      Salary.updatePaycheck(payment, 0, "company", company);
-      filled += 1;
+      changes.push({ row, part: 0, field: "company", value: company });
     }
     if (source && !(entry.source ?? payment.source)) {
-      Salary.updatePaycheck(payment, 0, "source", source);
-      filled += 1;
+      changes.push({ row, part: 0, field: "source", value: source });
     }
   }
-  if (!filled) {
+  if (!changes.length) {
     $("fill-error").textContent = "No hay campos vacíos para los datos indicados en el intervalo.";
+    return;
+  }
+  try {
+    Salary.applyPaycheckChanges(year, changes);
+  } catch (error) {
+    $("fill-error").textContent = error.message;
     return;
   }
   $("fill-dialog").close();
@@ -928,7 +1183,7 @@ $("ledger").addEventListener("click", event => {
   };
   if (entry.gross !== null || entry.net !== null || entry.company
     || (entry.source && entry.source !== Salary.defaultConcept(catalog))) {
-    confirmAction("Quitar nómina " + (part + 1) + " de " + Salary.periods[index], "Se eliminarán los importes, la empresa y el concepto de esta nómina.", "Quitar nómina", remove);
+    confirmAction("Eliminar desglose", "Se eliminarán los importes, la empresa y el concepto de este desglose.", "Eliminar desglose", remove);
   } else {
     remove();
   }
@@ -982,6 +1237,11 @@ function renderCatalog(kind) {
     }
 
     const actions = element("div", "", "actions catalog-row-actions");
+    if (!companies && Salary.isFixedConcept(name)) {
+      actions.append(element("span", "Fijo", "catalog-fixed-concept"));
+      row.insertCell().append(actions);
+      return row;
+    }
     for (const [action, title, icon] of [["edit", "Editar", "catalog-edit-icon"], ["delete", "Eliminar", "trash-icon"]]) {
       const button = catalogAction(action, title + " " + name, icon);
       button.dataset.catalogIndex = index;
@@ -1108,6 +1368,7 @@ for (const kind of ["company", "concept"]) {
     if (!button || button.disabled) return;
     const entries = catalogEntries(kind);
     const action = button.dataset.catalogAction;
+    if (kind === "concept" && Salary.isFixedConcept(entries[Number(button.dataset.catalogIndex)])) return;
     if (action === "add" || action === "edit") {
       setCatalogEdit(kind, action === "add" ? entries.length : Number(button.dataset.catalogIndex));
       return;
@@ -1163,6 +1424,7 @@ for (const kind of ["company", "concept"]) {
     const name = field.value.trim();
     const entries = catalogEntries(kind);
     const prior = entries[index];
+    if (!isCompany && Salary.isFixedConcept(prior)) return;
     const duplicate = entries.some((entry, position) => position !== index
       && catalogEntryName(entry).toLocaleLowerCase("es") === name.toLocaleLowerCase("es"));
     $("catalog-status").textContent = "";
@@ -1205,9 +1467,14 @@ for (const kind of ["company", "concept"]) {
   });
 }
 
-$("open-data").addEventListener("click", () => {
+function isCurrentDataDialog(session) {
+  return $("data-dialog").open && session === dataDialogSession;
+}
+
+$("open-data").addEventListener("click", async () => {
+  const session = ++dataDialogSession;
   $("data-description").textContent = demo
-    ? "Las descargas contienen los datos del ejemplo que estás viendo."
+    ? "Las copias contienen los datos del ejemplo que estás viendo."
     : "La copia incluye las nóminas, las previsiones de todos los años y el catálogo de empresas y conceptos.";
   $("data-meta").hidden = demo;
   if (lastModified) {
@@ -1220,16 +1487,30 @@ $("open-data").addEventListener("click", () => {
   $("data-storage-warning").textContent = storageProblem;
   $("data-storage-warning").hidden = demo || !storageProblem;
   $("import-area").hidden = demo;
-  $("import-pick").hidden = demo;
-  $("import-submit").hidden = demo;
+  $("code-import-form").hidden = demo;
   $("download-template").download = backupFilename(Salary.csvVersion, "csv", "plantilla-historial-salarial");
-  for (const prefix of ["csv-import", "import"]) {
-    $(prefix + "-form").reset();
-    $(prefix + "-error").textContent = "";
-    $(prefix + "-name").textContent = "";
-    $(prefix + "-submit").disabled = true;
-  }
+  $("csv-import-form").reset();
+  $("csv-import-error").textContent = "";
+  $("csv-import-name").textContent = "";
+  $("csv-import-submit").disabled = true;
+  $("code-import-form").reset();
+  $("code-import-error").textContent = "";
+  $("code-import-submit").disabled = readingBackup;
+  $("data-export-code").value = "";
+  $("copy-data-code").disabled = true;
+  $("copy-data-status").textContent = "Generando código…";
   $("data-dialog").showModal();
+  try {
+    const code = await Salary.encodeCopy(asBackup());
+    if (!isCurrentDataDialog(session)) return;
+    $("data-export-code").value = code;
+    $("copy-data-code").disabled = false;
+    $("copy-data-status").textContent = "";
+  } catch {
+    if (isCurrentDataDialog(session)) {
+      $("copy-data-status").textContent = "No se pudo generar el código. Puedes descargar el CSV.";
+    }
+  }
 });
 
 function download(content, name, type) {
@@ -1243,22 +1524,37 @@ function download(content, name, type) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 function backupFilename(version, format, basename = "historial-salarial") {
-  const now = new Date();
-  const date = [now.getFullYear(), now.getMonth() + 1, now.getDate()]
-    .map(part => String(part).padStart(2, "0")).join("-");
-  return basename + "-v" + version + "-" + date + "." + format;
+  const timestamp = new Date().toISOString().replaceAll(":", "-");
+  return basename + "-v" + version + "-" + timestamp + "." + format;
 }
 
-$("backup").addEventListener("click", () => {
-  const backup = asBackup();
-  download(JSON.stringify(backup, null, 2), backupFilename(backup.version, "json"), "application/json");
+$("copy-data-code").addEventListener("click", async () => {
+  const session = dataDialogSession;
+  const output = $("data-export-code");
+  $("copy-data-code").disabled = true;
+  try {
+    await navigator.clipboard.writeText(output.value);
+    if (!isCurrentDataDialog(session)) return;
+    $("copy-data-status").textContent = "Código copiado";
+    setTimeout(() => {
+      if (!isCurrentDataDialog(session)) return;
+      $("copy-data-status").textContent = "";
+      $("copy-data-code").disabled = false;
+    }, 2000);
+  } catch {
+    if (!isCurrentDataDialog(session)) return;
+    $("copy-data-code").disabled = false;
+    output.focus();
+    output.select();
+    $("copy-data-status").textContent = "Copia el código seleccionado.";
+  }
 });
 $("download-csv").addEventListener("click", () => {
   download(Salary.toCsv(asBackup()), backupFilename(Salary.csvVersion, "csv"), "text/csv;charset=utf-8");
 });
 
 function reviewImport(data, format) {
-  const imported = Salary.validateBackup(data);
+  const imported = Salary.validateBackup(data, { enforcePaycheckLimits: true });
   const importedCatalog = Salary.readCatalog(data);
   const count = imported.flatMap(year => year.payments).flatMap(payment => payment.allocations ?? [payment])
     .filter(payment => payment.gross !== null || payment.net !== null).length;
@@ -1279,36 +1575,59 @@ function reviewImport(data, format) {
   });
 }
 
-for (const [prefix, format, parse] of [["csv-import", "CSV", Salary.fromCsv], ["import", "JSON", JSON.parse]]) {
-  const input = $(prefix + "-file");
-  const button = $(prefix + "-submit");
-  const errorField = $(prefix + "-error");
-  $(prefix + "-pick").addEventListener("click", () => input.click());
-  input.addEventListener("change", () => {
-    const file = input.files[0];
-    $(prefix + "-name").textContent = file?.name ?? "";
-    button.disabled = !file;
-    errorField.textContent = "";
-  });
-  $(prefix + "-form").addEventListener("submit", async event => {
-    event.preventDefault();
-    const file = input.files[0];
-    if (!file || demo || readingBackup) return;
-    readingBackup = true;
-    button.disabled = true;
-    errorField.textContent = "";
-    try {
-      if (file.size > 8 * 1024 * 1024) throw new Error("El archivo debe ocupar 8 MB o menos.");
-      const content = await file.text();
-      if (!$("data-dialog").open || input.files[0] !== file) return;
-      reviewImport(parse(content), format);
-    } catch (error) {
-      errorField.textContent = error instanceof SyntaxError ? "El archivo no contiene un JSON válido." : error.message;
-    } finally {
-      readingBackup = false;
-      button.disabled = !input.files.length;
-    }
-  });
+function updateDataImportButtons() {
+  $("csv-import-submit").disabled = readingBackup || !$("csv-import-file").files.length;
+  $("code-import-submit").disabled = readingBackup;
 }
+
+async function reviewDataImport(read, format, errorField, isUnchanged) {
+  if (demo || readingBackup) return;
+  const session = dataDialogSession;
+  readingBackup = true;
+  updateDataImportButtons();
+  errorField.textContent = "";
+  try {
+    const data = await read();
+    if (!isCurrentDataDialog(session) || !isUnchanged()) return;
+    reviewImport(data, format);
+  } catch (error) {
+    if (isCurrentDataDialog(session) && isUnchanged()) errorField.textContent = error.message;
+  } finally {
+    readingBackup = false;
+    updateDataImportButtons();
+  }
+}
+
+$("csv-import-pick").addEventListener("click", () => $("csv-import-file").click());
+$("csv-import-file").addEventListener("change", () => {
+  $("csv-import-name").textContent = $("csv-import-file").files[0]?.name ?? "";
+  $("csv-import-error").textContent = "";
+  updateDataImportButtons();
+});
+$("csv-import-form").addEventListener("submit", event => {
+  event.preventDefault();
+  const input = $("csv-import-file");
+  const file = input.files[0];
+  if (!file) return;
+  return reviewDataImport(async () => {
+    if (file.size > 8 * 1024 * 1024) throw new Error("El archivo debe ocupar 8 MB o menos.");
+    return Salary.fromCsv(await file.text());
+  }, "CSV", $("csv-import-error"), () => input.files[0] === file);
+});
+
+$("data-import-code").addEventListener("input", () => { $("code-import-error").textContent = ""; });
+$("code-import-form").addEventListener("submit", event => {
+  event.preventDefault();
+  const input = $("data-import-code");
+  const code = input.value;
+  if (!code.trim()) return;
+  return reviewDataImport(async () => {
+    try {
+      return await Salary.decodeCopy(code);
+    } catch {
+      throw new Error("El código es inválido, está incompleto o no corresponde al historial salarial.");
+    }
+  }, "Código", $("code-import-error"), () => input.value === code);
+});
 
 render();

@@ -8,6 +8,23 @@ function backup(years, catalog = Salary.readCatalog({})) {
   return { version: 1, years, catalog, activeYear: years.at(-1).year, lastModified: "2026-12-18T10:30:00.000Z" };
 }
 
+test("el código de copia conserva nóminas, catálogo, año activo y fecha de modificación", async () => {
+  const data = backup(Salary.demoYears(), Salary.demoCatalog());
+  const code = await Salary.encodeCopy(data);
+  assert.match(code, /^ST1:[A-Za-z0-9+/]+=*$/);
+  const wrapped = code.match(/.{1,76}/g).join("\n");
+  assert.deepEqual(await Salary.decodeCopy(wrapped), data);
+});
+
+test("rechaza códigos de otras aplicaciones, códigos dañados y copias que superan el límite al descomprimir", async () => {
+  const { gzipSync } = require("node:zlib");
+  await assert.rejects(Salary.decodeCopy("MS1:AAAA"), /formato del código/);
+  await assert.rejects(Salary.decodeCopy("VC3:AAAA"), /formato del código/);
+  await assert.rejects(Salary.decodeCopy("ST1:AAAA"));
+  const oversized = gzipSync(" ".repeat(8 * 1024 * 1024 + 1)).toString("base64");
+  await assert.rejects(Salary.decodeCopy("ST1:" + oversized), /demasiado grande/);
+});
+
 test("permite añadir el año siguiente del 1 de octubre al 31 de diciembre", () => {
   assert.equal(Salary.lastAddableYear(new Date(2026, 8, 30, 23, 59)), 2026);
   assert.equal(Salary.lastAddableYear(new Date(2026, 9, 1)), 2027);
@@ -89,6 +106,63 @@ test("mantiene los céntimos en el reparto y admite importes pendientes o negati
   assert.doesNotThrow(() => Salary.validateBackup({ version: 1, years: [year] }));
 });
 
+test("limita cada total mensual y valida los cambios de varias nóminas en conjunto", () => {
+  const year = Salary.newYear(2026);
+  const january = year.payments[0];
+  january.gross = 400_000;
+  const second = Salary.addPaycheck(january);
+  Salary.applyPaycheckChanges(year, [{ row: 0, part: second, field: "gross", value: 599_999 }]);
+  assert.equal(january.gross, 999_999);
+
+  assert.throws(() => Salary.applyPaycheckChanges(year, [
+    { row: 1, part: 0, field: "gross", value: 100_000 },
+    { row: 0, part: second, field: "gross", value: 600_000 },
+  ]), /Enero de 2026.*0,00 y 9\.999,99/);
+  assert.equal(year.payments[1].gross, null);
+  assert.equal(january.gross, 999_999);
+
+  assert.throws(() => Salary.applyPaycheckChanges(year, [
+    { row: 0, part: 0, field: "net", value: 100 },
+    { row: 0, part: second, field: "net", value: -1 },
+  ]), /neto de cada nómina debe estar entre 0,00 y 9.999,99/);
+  assert.equal(january.net, null);
+
+  Salary.applyPaycheckChanges(year, [
+    { row: 0, part: 0, field: "gross", value: 900_000 },
+    { row: 0, part: second, field: "gross", value: 99_999 },
+    { row: 0, part: second, field: "net", value: 0 },
+  ]);
+  assert.equal(january.gross, 999_999);
+  assert.equal(january.net, 0);
+});
+
+test("al importar se limita cada nómina y el total mensual, sin limitar la suma de las extras", () => {
+  const year = Salary.newYear(2026);
+  year.forecast = 5_000_000;
+  const extra = year.payments[6];
+  extra.gross = 600_000;
+  const second = Salary.addPaycheck(extra);
+  Salary.applyPaycheckChanges(year, [{ row: 6, part: second, field: "gross", value: 600_000 }]);
+  assert.equal(extra.gross, 1_200_000);
+  year.payments[0].net = 999_999;
+  const data = backup([year]);
+  assert.doesNotThrow(() => Salary.fromCsv(Salary.toCsv(data)));
+
+  assert.throws(() => Salary.applyPaycheckChanges(year, [
+    { row: 6, part: second, field: "gross", value: 11_111_100 },
+  ]), /Extra .*bruto de cada nómina/);
+  assert.equal(extra.allocations[second].gross, 600_000);
+
+  year.payments[0].net = 1_000_000;
+  assert.doesNotThrow(() => Salary.validateBackup(data));
+  assert.throws(() => Salary.validateBackup(data, { enforcePaycheckLimits: true }), /neto de cada nómina/);
+  assert.throws(() => Salary.fromCsv(Salary.toCsv(data)), /neto de cada nómina/);
+
+  year.payments[0].net = 0;
+  Salary.updatePaycheck(extra, second, "gross", 11_111_100);
+  assert.throws(() => Salary.fromCsv(Salary.toCsv(data)), /Extra .*bruto de cada nómina/);
+});
+
 test("añade varias nóminas y recalcula los totales al borrar una sola", () => {
   const year = Salary.newYear(2026, "Empresa habitual");
   const payment = year.payments[0];
@@ -120,18 +194,20 @@ test("añade varias nóminas y recalcula los totales al borrar una sola", () => 
   assert.equal(payment.allocations, undefined);
 });
 
-test("inicializa el catálogo y conserva eliminaciones y logos en las copias", () => {
-  const defaults = { companies: [{ name: "Google", logo: "assets/companies/google.svg" }], origins: ["Nómina"] };
+test("inicializa el catálogo y restaura los conceptos fijos en las copias", () => {
+  const fixed = ["Nómina", "Extrapolación"];
+  const defaults = { companies: [{ name: "Google", logo: "assets/companies/google.svg" }], origins: fixed };
   assert.deepEqual(Salary.readCatalog({}), defaults);
   const catalog = { companies: [{ name: "Empresa A", logo: "data:image/png;base64,QQ==" }], origins: ["Guardias"] };
-  assert.deepEqual(Salary.readCatalog({ catalog }), catalog);
+  assert.deepEqual(Salary.readCatalog({ catalog }), { ...catalog, origins: ["Guardias", ...fixed] });
   const empty = { companies: [], origins: [] };
-  assert.deepEqual(Salary.readCatalog({ catalog: empty }), empty);
+  assert.deepEqual(Salary.readCatalog({ catalog: empty }), { ...empty, origins: fixed });
   const demo = Salary.demoCatalog();
   assert.deepEqual(Salary.readCatalog({ catalog: demo }), demo);
   assert.deepEqual(demo.companies.map(({ name }) => name), ["Google", "Amazon", "Netflix"]);
-  assert.equal(Salary.defaultConcept(catalog), "");
+  assert.equal(Salary.defaultConcept(Salary.readCatalog({ catalog })), "payslip");
   assert.equal(Salary.defaultConcept(defaults), "payslip");
+  assert.equal(Salary.conceptCode("Extrapolación"), "estimate");
   assert.throws(() => Salary.readCatalog({ catalog: { ...catalog, companies: [{ name: "Empresa A", logo: "https://example.test/a.png" }] } }));
 });
 
@@ -139,11 +215,12 @@ test("renombra las referencias en el historial y conserva el concepto de nómina
   const year = Salary.newYear(2026, "Empresa A");
   const payment = year.payments[0];
   payment.gross = 200_000;
-  Salary.addPaycheck(payment);
+  for (const entry of year.payments) entry.source = "custom:Guardias";
+  Salary.addPaycheck(payment, "custom:Guardias");
   Salary.updatePaycheck(payment, 1, "company", "Empresa A");
   Salary.updatePaycheck(payment, 1, "net", 30_000);
   Salary.renameCompany([year], "Empresa A", "Empresa B");
-  Salary.renameConcept([year], "Nómina", "Retribución mensual");
+  Salary.renameConcept([year], "Guardias", "Retribución mensual");
   assert.deepEqual(Salary.byCompany(year), [{ name: "Empresa B", gross: 200_000, net: 30_000 }]);
   assert.equal(Salary.sourceLabel(payment.allocations[1].source), "Retribución mensual");
   Salary.retireConcept([year], "Retribución mensual");
@@ -152,6 +229,27 @@ test("renombra las referencias en el historial y conserva el concepto de nómina
   assert.ok(Salary.toCsv(backup([year])).includes(";concepto;bruto;neto;base64"));
   assert.ok(Salary.toCsv(backup([year])).includes('Retribución mensual'));
   assert.doesNotThrow(() => Salary.validateBackup({ version: 1, years: [year] }));
+});
+
+test("protege los conceptos fijos y detecta la extrapolación en cualquier nómina", () => {
+  const year = Salary.newYear(2026);
+  const [january, february] = year.payments;
+  assert.equal(Salary.summarize(year).hasExtrapolation, false);
+  february.source = "estimate";
+  for (const name of ["Nómina", "Extrapolación"]) {
+    Salary.renameConcept([year], name, "Otro concepto");
+    Salary.retireConcept([year], name);
+  }
+  assert.equal(january.source, "payslip");
+  assert.equal(february.source, "estimate");
+  assert.equal(Salary.summarize(year).hasExtrapolation, true);
+  january.gross = 100_000;
+  const extra = Salary.addPaycheck(january, "custom:Extrapolación");
+  Salary.updatePaycheck(january, extra, "net", 0);
+  assert.equal(Salary.summarize(year).hasExtrapolation, true);
+  const restored = Salary.fromCsv(Salary.toCsv(backup([year])));
+  assert.equal(restored.years[0].payments[0].allocations[1].source, "estimate");
+  assert.equal(Salary.summarize(restored.years[0]).hasExtrapolation, true);
 });
 
 test("distingue importes pendientes, cero y deducciones de pagos incompletos", () => {
@@ -170,6 +268,80 @@ test("distingue importes pendientes, cero y deducciones de pagos incompletos", (
     { name: "Empresa 2", gross: 10000, net: 7500 },
   ]);
   assert.deepEqual(Salary.change(1000, 0), { amount: 1000, rate: null });
+});
+
+test("separa meses y extras, y calcula las deducciones por nómina completa", () => {
+  const year = Salary.newYear(2026, "Empresa 1");
+  assert.deepEqual(Salary.summarize(year).coverage.gross, { months: 0, extras: 0, pending: false });
+
+  const january = year.payments[0];
+  Object.assign(january, { gross: 100_000, net: 80_000 });
+  const additional = Salary.addPaycheck(january);
+  Salary.updatePaycheck(january, additional, "gross", 50_000);
+  Salary.addPaycheck(january);
+  year.payments[1].net = 0;
+  year.payments[6].gross = 0;
+
+  const summary = Salary.summarize(year);
+  assert.deepEqual(summary.coverage, {
+    gross: { months: 1, extras: 1, pending: true },
+    net: { months: 2, extras: 0, pending: true },
+  });
+  assert.equal(summary.gross, 150_000);
+  assert.equal(summary.deductions, 20_000);
+  assert.equal(summary.deductionRate, .2);
+  assert.equal(summary.pairedCount, 1);
+});
+
+test("excluye las extrapolaciones de la cobertura aunque haya varias nóminas en el periodo", () => {
+  const year = Salary.newYear(2026);
+  const [january, february, march] = year.payments;
+  Object.assign(january, { gross: 100_000, net: 80_000 });
+  const extraJanuary = Salary.addPaycheck(january, "estimate");
+  Salary.updatePaycheck(january, extraJanuary, "gross", 50_000);
+  Object.assign(february, { gross: 100_000, net: 80_000, source: "estimate" });
+  march.gross = 100_000;
+  const extraMarch = Salary.addPaycheck(march, "estimate");
+  Salary.updatePaycheck(march, extraMarch, "net", 80_000);
+  Object.assign(year.payments[6], { gross: 100_000, net: 80_000, source: "estimate" });
+  year.payments[13].net = 0;
+
+  const summary = Salary.summarize(year);
+  assert.deepEqual(summary.coverage, {
+    gross: { months: 2, extras: 0, pending: true },
+    net: { months: 1, extras: 1, pending: true },
+  });
+  assert.equal(summary.gross, 450_000);
+  assert.equal(summary.net, 320_000);
+  assert.equal(summary.grossCount, 4);
+  assert.equal(summary.netCount, 5);
+  assert.equal(summary.hasExtrapolation, true);
+  assert.deepEqual(summary.extrapolatedPeriods.slice(0, 3), [
+    { gross: true, net: false },
+    { gross: true, net: true },
+    { gross: false, net: true },
+  ]);
+  assert.deepEqual(summary.extrapolatedPeriods[6], { gross: true, net: true });
+  assert.deepEqual(summary.extrapolatedPeriods[13], { gross: false, net: false });
+});
+
+test("comprueba si los meses están completos sin tener en cuenta las extras", () => {
+  const year = Salary.newYear(2026);
+  for (const index of Salary.months) {
+    Object.assign(year.payments[index], { gross: 100_000, net: 80_000 });
+  }
+  year.payments[0].source = "estimate";
+  year.payments[6].gross = 100_000;
+
+  const complete = Salary.summarize(year);
+  assert.equal(complete.hasExtrapolation, true);
+  assert.deepEqual(complete.monthlyComplete, { gross: true, net: true });
+  assert.equal(complete.coverage.gross.months, 11);
+
+  year.payments[1].net = null;
+  assert.deepEqual(Salary.summarize(year).monthlyComplete, { gross: true, net: false });
+  year.payments[1].gross = null;
+  assert.deepEqual(Salary.summarize(year).monthlyComplete, { gross: false, net: false });
 });
 
 test("valida todas las filas del pegado antes de devolver los cambios", () => {
@@ -243,11 +415,12 @@ test("restaura el historial CSV completo con nóminas adicionales, previsiones y
 });
 
 test("la plantilla se puede restaurar y detecta filas CSV con errores", () => {
-  const template = require("node:fs").readFileSync(require("node:path").join(__dirname, "../plantilla-historial-salarial.csv"), "utf8");
+  const template = require("node:fs").readFileSync(require("node:path").join(__dirname, "../assets/plantilla-historial-salarial.csv"), "utf8");
   const restored = Salary.fromCsv(template);
   assert.ok(template.includes(";Extra 1;") && template.includes(";Extra 2;"));
   assert.ok(!template.includes("☀️") && !template.includes("❄️"));
-  assert.deepEqual(restored.catalog.origins, ["Nómina"]);
+  assert.deepEqual(restored.catalog.origins, ["Nómina", "Extrapolación"]);
+  assert.match(template, /concepto;;;;Extrapolación;;;/);
   assert.ok(restored.years[0].payments.every(payment => payment.gross === null && payment.net === null));
   assert.throws(() => Salary.fromCsv(template.replace("nómina;2026;Enero;", "nómina;2026;Mes desconocido;")), /periodo/);
   const extra = Salary.fromCsv(template + "nómina;2026;Enero;Empresa B;Nómina;1234,56;;\r\n");

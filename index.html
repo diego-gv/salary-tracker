@@ -60,9 +60,13 @@
     <symbol id="icon-chart" viewBox="0 0 24 24">
       <path d="M4 4v16h16M8 15l4-4 3 2 5-6"/>
     </symbol>
-    <symbol id="icon-example" viewBox="0 0 24 24">
-      <rect x="3" y="5" width="18" height="14" rx="2"/>
-      <path d="m10 9 5 3-5 3V9Z"/>
+    <symbol id="icon-year-partial" viewBox="0 0 24 24">
+      <circle cx="12" cy="12" r="9"/>
+      <path d="M12 7v5l3 2"/>
+    </symbol>
+    <symbol id="icon-year-extrapolation" viewBox="0 0 24 24">
+      <path d="m3 17 5-5 4 3m5-9h4v4"/>
+      <path d="m12 15 9-9" stroke-dasharray="2 3"/>
     </symbol>
     <symbol id="icon-info" viewBox="0 0 24 24">
       <circle cx="12" cy="12" r="9"/>
@@ -86,7 +90,10 @@
       <div class="page-header-title">
         <h1 id="page-title" tabindex="-1"><span aria-hidden="true">📊</span> Historial salarial</h1>
         <div class="page-header-actions">
-          <button type="button" class="secondary" id="toggle-demo" title="Ver demo" aria-pressed="false"><svg class="ui-icon" aria-hidden="true"><use href="#icon-example"></use></svg> Ver demo</button>
+          <button type="button" class="mode-switch" id="toggle-demo" role="switch" aria-checked="false" title="Ver demo">
+            <span>Demo</span>
+            <span class="mode-switch-track" aria-hidden="true"></span>
+          </button>
           <button type="button" class="secondary" id="open-data" aria-haspopup="dialog"><svg class="ui-icon" aria-hidden="true"><use href="#icon-profile"></use></svg> Mis datos</button>
         </div>
       </div>
@@ -128,7 +135,7 @@
       <div class="ledger-column">
         <section class="card ledger-card" aria-labelledby="ledger-heading">
           <div class="card-header">
-            <h2 id="ledger-heading"><svg class="ui-icon" aria-hidden="true"><use href="#icon-receipt"></use></svg> Nóminas</h2>
+            <h2 id="ledger-heading"><svg class="ui-icon" aria-hidden="true"><use href="#icon-receipt"></use></svg> Nóminas <span id="ledger-year" class="ledger-year"></span></h2>
             <div class="actions">
               <button class="secondary" id="open-catalog" type="button" aria-haspopup="dialog"><svg class="ui-icon" aria-hidden="true"><use href="#icon-catalog"></use></svg> Catálogo</button>
             </div>
@@ -162,20 +169,40 @@
 
     <section class="card comparison-card" aria-labelledby="comparison-heading">
       <div class="card-header">
-        <h2 id="comparison-heading"><svg class="ui-icon" aria-hidden="true"><use href="#icon-sheets"></use></svg> Comparativa anual</h2>
+        <div class="comparison-heading-group">
+          <h2 id="comparison-heading"><svg class="ui-icon" aria-hidden="true"><use href="#icon-sheets"></use></svg> Comparativa anual</h2>
+          <span id="comparison-general-info"></span>
+        </div>
+        <div id="comparison-year-legend" class="comparison-year-legend" role="group" aria-label="Avisos por año"></div>
         <div class="actions comparison-controls">
           <label class="comparison-view">Vista
             <select id="comparison-view">
               <option value="summary">Resumen</option>
+              <option value="deductions">Deducciones</option>
               <option value="gross">Bruto por periodo</option>
               <option value="net">Neto por periodo</option>
             </select>
           </label>
-          <button type="button" class="secondary" id="comparison-mode" aria-pressed="false" aria-controls="comparison-table comparison-graph"><svg class="ui-icon" aria-hidden="true"><use href="#icon-chart"></use></svg> Gráfico</button>
+          <button type="button" class="mode-switch" id="comparison-mode" role="switch" aria-label="Vista gráfica" aria-checked="false" aria-controls="comparison-table comparison-graph">
+            <span class="mode-switch-off">Tabla</span>
+            <span class="mode-switch-track" aria-hidden="true"></span>
+            <span class="mode-switch-on">Gráfico</span>
+          </button>
         </div>
       </div>
       <div class="comparison-graph" id="comparison-graph" hidden>
         <div id="comparison-key" class="chart-key" hidden></div>
+        <fieldset id="deduction-chart-key" class="chart-key deduction-chart-key" hidden>
+          <legend class="visually-hidden">Unidad del gráfico de deducciones</legend>
+          <label>
+            <input type="radio" name="deduction-chart-unit" value="rate" class="visually-hidden" checked>
+            <span>% del bruto</span>
+          </label>
+          <label>
+            <input type="radio" name="deduction-chart-unit" value="amount" class="visually-hidden" id="deduction-chart-euros">
+            <span>Total en €</span>
+          </label>
+        </fieldset>
         <div id="comparison-plot" class="table-wrap" role="region" aria-label="Gráfico de la comparativa"></div>
       </div>
       <div class="table-wrap" id="comparison-table" tabindex="0" role="region" aria-label="Comparativa con desplazamiento horizontal">
@@ -184,15 +211,6 @@
           <tbody id="comparison-body"></tbody>
         </table>
       </div>
-      <details class="indicator-guide">
-        <summary>Cómo se calculan los indicadores</summary>
-        <ul>
-          <li>Los totales suman los importes anotados. Los campos vacíos quedan pendientes y un cero cuenta como importe registrado.</li>
-          <li>El salario medio divide cada total por el número de periodos con ese importe, incluidas las pagas extra. Las nóminas del mismo mes cuentan juntas.</li>
-          <li>El porcentaje de deducciones usa solo los periodos con bruto y neto informados. Se divide la diferencia entre ambos por el bruto de esos periodos.</li>
-          <li>La desviación compara el bruto registrado con la previsión anual. La variación interanual compara importes con los del año anterior. Si faltan pagas, estas comparaciones son parciales.</li>
-        </ul>
-      </details>
     </section>
 
     <section class="card salary-guide" aria-labelledby="guide-heading">
@@ -313,21 +331,25 @@
           <p id="csv-import-error" class="error" role="alert"></p>
           <div class="actions">
             <button type="submit" id="csv-import-submit" disabled>Revisar e importar CSV</button>
-            <a class="data-template-link" id="download-template" href="plantilla-historial-salarial.csv" download>Descargar plantilla</a>
+            <a class="data-template-link" id="download-template" href="assets/plantilla-historial-salarial.csv" download>Descargar plantilla</a>
           </div>
         </form>
       </section>
-      <section class="data-field" aria-labelledby="data-json-heading">
-        <h3 id="data-json-heading">Copia en formato JSON</h3>
-        <form id="import-form" class="data-import-form">
+      <section class="data-field" aria-labelledby="data-code-heading">
+        <h3 id="data-code-heading">Copia mediante código</h3>
+        <div class="data-code-field">
+          <label for="data-export-code">Código para exportar</label>
+          <textarea id="data-export-code" rows="3" readonly spellcheck="false"></textarea>
           <div class="actions">
-            <button id="backup" class="secondary" type="button"><svg class="ui-icon" aria-hidden="true"><use href="#icon-download"></use></svg> Descargar JSON</button>
-            <input id="import-file" type="file" accept=".json,application/json" hidden>
-            <button class="secondary" type="button" id="import-pick"><svg class="ui-icon" aria-hidden="true"><use href="#catalog-upload"></use></svg> Seleccionar JSON</button>
-            <button class="secondary" type="submit" id="import-submit" disabled>Revisar e importar JSON</button>
+            <button id="copy-data-code" class="secondary" type="button" disabled>Copiar código</button>
+            <p id="copy-data-status" role="status"></p>
           </div>
-          <span class="data-file-name" id="import-name" role="status"></span>
-          <p id="import-error" class="error" role="alert"></p>
+        </div>
+        <form id="code-import-form" class="data-import-form data-code-field">
+          <label for="data-import-code">Código para importar</label>
+          <textarea id="data-import-code" rows="3" required spellcheck="false" autocapitalize="off" autocomplete="off"></textarea>
+          <button type="submit" id="code-import-submit">Revisar e importar</button>
+          <p id="code-import-error" class="error" role="status"></p>
         </form>
       </section>
     </div>

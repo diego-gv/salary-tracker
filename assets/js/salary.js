@@ -13,7 +13,9 @@ const Salary = (() => {
     estimate: "Extrapolación",
     erte: "ERTE / ajuste",
   };
+  const fixedConcepts = [sources.payslip, sources.estimate];
   const maxAmount = 99_999_999_999;
+  const maxPaycheckAmount = 999_999;
   const exampleCompanies = [
     { name: "Google", logo: "assets/companies/google.svg" },
     { name: "Amazon", logo: "assets/companies/amazon.svg" },
@@ -59,7 +61,13 @@ const Salary = (() => {
   }
 
   function conceptCode(name) {
-    return name === sources.payslip ? "payslip" : "custom:" + name;
+    if (name === sources.payslip) return "payslip";
+    if (name === sources.estimate) return "estimate";
+    return "custom:" + name;
+  }
+
+  function isFixedConcept(name) {
+    return fixedConcepts.includes(name);
   }
 
   function defaultConcept(catalog) {
@@ -73,7 +81,7 @@ const Salary = (() => {
 
   function readCatalog(data) {
     const defaultCompanies = [{ ...exampleCompanies[0] }];
-    if (data.catalog === undefined) return { companies: defaultCompanies, origins: [sources.payslip] };
+    if (data.catalog === undefined) return { companies: defaultCompanies, origins: [...fixedConcepts] };
     const { companies, origins } = data.catalog ?? {};
     const isName = name => typeof name === "string" && name.length <= 120 && !!name.trim();
     const isLogo = logo => typeof logo === "string" && logo.length <= 70_000
@@ -83,7 +91,7 @@ const Salary = (() => {
       || !Array.isArray(origins) || !origins.every(isName)) {
       throw new Error("El catálogo contiene empresas, logos o conceptos no válidos.");
     }
-    return { companies, origins };
+    return { companies, origins: origins.concat(fixedConcepts.filter(name => !origins.includes(name))) };
   }
 
   function renameCompany(years, previous, name) {
@@ -99,6 +107,7 @@ const Salary = (() => {
   }
 
   function renameConcept(years, previous, name) {
+    if (isFixedConcept(previous)) return;
     for (const year of years) {
       for (const payment of year.payments) {
         if (sourceLabel(payment.source) === previous) payment.source = conceptCode(name);
@@ -110,6 +119,7 @@ const Salary = (() => {
   }
 
   function retireConcept(years, name) {
+    if (isFixedConcept(name)) return;
     for (const year of years) {
       for (const payment of year.payments) {
         for (const entry of [...(payment.allocations ?? []), payment]) {
@@ -121,7 +131,7 @@ const Salary = (() => {
     }
   }
 
-  function validateBackup(data) {
+  function validateBackup(data, { enforcePaycheckLimits = false } = {}) {
     const isText = (value, limit) => typeof value === "string" && value.length <= limit;
     if (data?.version !== 1 || !Array.isArray(data.years) || !data.years.length || data.years.length > 200) {
       throw new Error("La copia debe contener entre 1 y 200 años en el formato del historial salarial.");
@@ -135,7 +145,7 @@ const Salary = (() => {
         throw new Error("Hay años duplicados o datos anuales que no son válidos.");
       }
       seen.add(year.year);
-      for (const payment of year.payments) {
+      for (const [row, payment] of year.payments.entries()) {
         if (!payment || !isAmount(payment.gross, payment.allocations) || !isAmount(payment.net, payment.allocations)
           || !isCompany(payment.company) || !isSource(payment.source)) {
           throw new Error("Hay datos de nómina que no son válidos.");
@@ -143,6 +153,7 @@ const Salary = (() => {
         if (payment.allocations !== undefined && !validAllocations(payment)) {
           throw new Error("Hay repartos de nóminas que no coinciden con los totales del periodo.");
         }
+        if (enforcePaycheckLimits) validatePaycheckAmounts(year.year, row, payment, amountFields);
       }
     }
     return data.years.map(({ year, company, forecast, payments }) => ({
@@ -186,6 +197,39 @@ const Salary = (() => {
     if (amountFields.includes(field)) {
       payment[field] = total(payment.allocations.map(allocation => allocation[field]));
     }
+  }
+
+  function validatePaycheckAmounts(year, row, payment, fields) {
+    const paychecks = payment.allocations ?? [payment];
+    for (const field of fields) {
+      const label = field === "gross" ? "bruto" : "neto";
+      const period = periods[row] + " de " + year;
+      if (paychecks.some(entry => entry[field] < 0 || entry[field] > maxPaycheckAmount)) {
+        throw new Error(period + ": el " + label + " de cada nómina debe estar entre 0,00 y 9.999,99 €.");
+      }
+      if (months.includes(row) && payment[field] > maxPaycheckAmount) {
+        throw new Error(period + ": el total " + label + " del mes debe estar entre 0,00 y 9.999,99 €.");
+      }
+    }
+  }
+
+  function applyPaycheckChanges(year, changes) {
+    const pending = new Map();
+    for (const { row, part, field, value } of changes) {
+      if (!pending.has(row)) {
+        const payment = year.payments[row];
+        const copy = { ...payment };
+        if (payment.allocations) copy.allocations = payment.allocations.map(entry => ({ ...entry }));
+        pending.set(row, { payment: copy, fields: new Set() });
+      }
+      const { payment, fields } = pending.get(row);
+      updatePaycheck(payment, part, field, value);
+      if (amountFields.includes(field)) fields.add(field);
+    }
+    for (const [row, { payment, fields }] of pending) {
+      validatePaycheckAmounts(year.year, row, payment, fields);
+    }
+    for (const [row, { payment }] of pending) Object.assign(year.payments[row], payment);
   }
 
   function addPaycheck(payment, source = "payslip") {
@@ -232,17 +276,54 @@ const Salary = (() => {
     const net = total(netValues);
     const grossCount = grossValues.filter(value => value !== null).length;
     const netCount = netValues.filter(value => value !== null).length;
-    const paired = year.payments.filter(payment => payment.gross !== null && payment.net !== null);
+    const paychecksByPeriod = year.payments.map(payment => (payment.allocations ?? [payment]).map(entry => ({
+      gross: entry.gross,
+      net: entry.net,
+      extrapolated: sourceLabel(entry.source ?? payment.source) === sources.estimate,
+    })));
+    const paychecks = paychecksByPeriod.flat();
+    const hasExtrapolation = paychecks.some(entry => entry.extrapolated);
+    const monthlyPaychecks = months.map(index => paychecksByPeriod[index]
+      .filter(entry => entry.gross !== null || entry.net !== null));
+    const recordedByPeriod = paychecksByPeriod.map(entries => entries.filter(entry => !entry.extrapolated));
+    const recordedPaychecks = recordedByPeriod.flat();
+    const paired = paychecks.filter(payment => payment.gross !== null && payment.net !== null);
     const pairedGross = total(paired.map(payment => payment.gross));
     const pairedNet = total(paired.map(payment => payment.net));
     const deductions = pairedGross === null ? null : pairedGross - pairedNet;
     return {
-      gross, net, grossCount, netCount, pairedCount: paired.length, deductions,
+      gross, net, grossCount, netCount, pairedCount: paired.length, deductions, hasExtrapolation,
       deductionRate: pairedGross > 0 ? deductions / pairedGross : null,
       variance: change(gross, year.forecast),
       avgGross: grossCount ? Math.round(gross / grossCount) : null,
       avgNet: netCount ? Math.round(net / netCount) : null,
+      extrapolatedPeriods: paychecksByPeriod.map(entries => ({
+        gross: entries.some(entry => entry.extrapolated && entry.gross !== null),
+        net: entries.some(entry => entry.extrapolated && entry.net !== null),
+      })),
+      monthlyComplete: {
+        gross: monthsComplete("gross"),
+        net: monthsComplete("net"),
+      },
+      coverage: {
+        gross: coverage("gross", "net"),
+        net: coverage("net", "gross"),
+      },
     };
+
+    function monthsComplete(field) {
+      return monthlyPaychecks.every(entries => entries.length > 0 && entries.every(entry => entry[field] !== null));
+    }
+
+    function coverage(field, otherField) {
+      const covered = recordedByPeriod.map(entries => entries.some(entry => entry[field] !== null));
+      const monthCount = months.filter(index => covered[index]).length;
+      return {
+        months: monthCount,
+        extras: covered.filter(Boolean).length - monthCount,
+        pending: recordedPaychecks.some(payment => payment[field] === null && payment[otherField] !== null),
+      };
+    }
   }
 
   function byCompany(year) {
@@ -333,7 +414,7 @@ const Salary = (() => {
   }
 
   function demoCatalog() {
-    return { companies: exampleCompanies.map(company => ({ ...company })), origins: [sources.payslip] };
+    return { companies: exampleCompanies.map(company => ({ ...company })), origins: [...fixedConcepts] };
   }
 
   // Bundled SVG bytes let a CSV include logos even when the page is opened as a local file.
@@ -354,6 +435,44 @@ const Salary = (() => {
   });
   const csvVersion = 1;
   const excelFormula = /^[\s\uFEFF]*[=+@-]|^[\t\r\n]/;
+  const copyPrefix = "ST1:";
+  const maxCopyBytes = 8 * 1024 * 1024;
+
+  async function encodeCopy(backup) {
+    const blob = new Blob([JSON.stringify(backup)]);
+    if (blob.size > maxCopyBytes) throw new Error("La copia es demasiado grande.");
+    const compressed = blob.stream().pipeThrough(new CompressionStream("gzip"));
+    const bytes = new Uint8Array(await new Response(compressed).arrayBuffer());
+    if (bytes.length > maxCopyBytes) throw new Error("La copia es demasiado grande.");
+    const chunks = [];
+    for (let offset = 0; offset < bytes.length; offset += 32_768) {
+      chunks.push(String.fromCharCode(...bytes.subarray(offset, offset + 32_768)));
+    }
+    return copyPrefix + btoa(chunks.join(""));
+  }
+
+  async function decodeCopy(code) {
+    const text = code.replace(/\s/g, "");
+    if (!text.startsWith(copyPrefix) || text.length > copyPrefix.length + Math.ceil(maxCopyBytes / 3) * 4) {
+      throw new Error("El formato del código no es válido.");
+    }
+    const bytes = Uint8Array.from(atob(text.slice(copyPrefix.length)), char => char.charCodeAt(0));
+    if (bytes.length > maxCopyBytes) throw new Error("La copia es demasiado grande.");
+    const reader = new Blob([bytes]).stream().pipeThrough(new DecompressionStream("gzip")).getReader();
+    const decoder = new TextDecoder("utf-8", { fatal: true });
+    let size = 0;
+    let json = "";
+    try {
+      for (let chunk = await reader.read(); !chunk.done; chunk = await reader.read()) {
+        size += chunk.value.length;
+        if (size > maxCopyBytes) throw new Error("La copia es demasiado grande.");
+        json += decoder.decode(chunk.value, { stream: true });
+      }
+      return JSON.parse(json + decoder.decode());
+    } finally {
+      await reader.cancel().catch(() => {});
+    }
+  }
 
   function toCsv(backup) {
     const rows = [];
@@ -376,7 +495,7 @@ const Salary = (() => {
         }
       }
     }
-    const catalog = backup.catalog ?? readCatalog(backup);
+    const catalog = readCatalog(backup);
     for (const { name, logo } of catalog.companies) {
       const base64 = logo ? embeddedCompanyLogos[logo] ?? logo.split(",")[1] : "";
       add({ tipo: "empresa", empresa: name, base64 });
@@ -479,13 +598,13 @@ const Salary = (() => {
     }
     const catalog = { companies: Array.from(companies.values()), origins: Array.from(origins) };
     const backup = { version: 1, years: Array.from(years.values()), catalog };
-    validateBackup(backup);
-    readCatalog(backup);
+    validateBackup(backup, { enforcePaycheckLimits: true });
+    backup.catalog = readCatalog(backup);
     return backup;
   }
 
-  return { periods, months, sourceLabel, conceptCode, defaultConcept, amountFields, numberFormat, parseAmount, newYear, lastAddableYear, validateBackup,
-    readCatalog, renameCompany, renameConcept, retireConcept, summarize, change, byCompany, paycheckCompany, updatePaycheck, addPaycheck,
-    removePaycheck, pasteAmounts, demoYears, demoCatalog, csvVersion, toCsv, fromCsv };
+  return { periods, months, sourceLabel, conceptCode, isFixedConcept, defaultConcept, amountFields, numberFormat, parseAmount, newYear, lastAddableYear, validateBackup,
+    readCatalog, renameCompany, renameConcept, retireConcept, summarize, change, byCompany, paycheckCompany, updatePaycheck, applyPaycheckChanges, addPaycheck,
+    removePaycheck, pasteAmounts, demoYears, demoCatalog, csvVersion, toCsv, fromCsv, encodeCopy, decodeCopy };
 })();
 if (typeof module !== "undefined") module.exports = Salary;
